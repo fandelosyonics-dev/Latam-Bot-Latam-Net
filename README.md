@@ -12,7 +12,7 @@ Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de M
 
 ## Preparación e instalación
 1. En Discord Developer Portal crea una aplicación y un bot; copia el token como secreto. En la pestaña **Bot** activa **Server Members Intent** para bienvenidas, despedidas, autorol y boosts.
-2. Invita el bot con scopes `bot` y `applications.commands`. Dale los permisos que usarás: ver canales, enviar mensajes, insertar enlaces, leer historial, gestionar canales (tickets), gestionar mensajes (limpiar/encuestas), moderar miembros, expulsar/banear y gestionar roles (verificación/autorol). Para tracking de invitaciones, el bot también requiere **Manage Server / Administrar servidor**. Mantén el rol del bot por encima de los roles que deba asignar o moderar.
+2. Invita el bot con scopes `bot` y `applications.commands`. Dale los permisos que usarás: ver canales, enviar mensajes, insertar enlaces, leer historial, gestionar canales (tickets), gestionar mensajes (limpiar/encuestas), moderar miembros, expulsar/banear y gestionar roles (verificación/autorol). Para tracking de invitaciones, el bot también requiere **Manage Server / Administrar servidor**; el intent de invitaciones ya está habilitado en el código. Mantén el rol del bot por encima de los roles que deba asignar o moderar.
 3. En el archivo `.env` de la raíz escribe solo `DISCORD_TOKEN=tu_token_real`. `.env` ya está ignorado por Git; no lo subas ni pegues aquí. `.env.example` es una plantilla vacía.
 4. Con Python 3.10 o posterior instala e inicia desde la raíz del repositorio:
 
