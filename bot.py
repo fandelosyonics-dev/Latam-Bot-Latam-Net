@@ -15,6 +15,7 @@ BRAND = 0x30265A
 GREEN, RED, GOLD = 0x57F287, 0xED4245, 0xFEE75C
 intents = discord.Intents.default()
 intents.members = True
+intents.invites = True
 class LatamBot(commands.Bot):
     async def setup_hook(self):
         await db_init()
@@ -29,33 +30,35 @@ class LatamBot(commands.Bot):
             print(f'Error sincronizando comandos: {exc!r}')
 
 bot = LatamBot(command_prefix='!', intents=intents)
+bot.invite_cache = {}
 
 async def db_init():
     async with aiosqlite.connect(DB_PATH) as db:
         await db.executescript('''
-        CREATE TABLE IF NOT EXISTS config(guild_id INTEGER PRIMARY KEY, guild_name TEXT DEFAULT 'Latam Net', java TEXT, bedrock TEXT, welcome_ch INTEGER, log_ch INTEGER, ticket_cat INTEGER, staff_role INTEGER, rules TEXT, verify_role INTEGER, suggestion_ch INTEGER, autorole INTEGER);
+        CREATE TABLE IF NOT EXISTS config(guild_id INTEGER PRIMARY KEY, guild_name TEXT DEFAULT 'Latam Net', java TEXT, bedrock TEXT, welcome_ch INTEGER, log_ch INTEGER, ticket_cat INTEGER, staff_role INTEGER, rules TEXT, verify_role INTEGER, suggestion_ch INTEGER, autorole INTEGER, farewell_ch INTEGER, invite_ch INTEGER, boost_ch INTEGER);
         CREATE TABLE IF NOT EXISTS tickets(channel_id INTEGER PRIMARY KEY, guild_id INTEGER, owner_id INTEGER, kind TEXT, claimed_by INTEGER, created REAL);
         CREATE TABLE IF NOT EXISTS warns(id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER, moderator_id INTEGER, reason TEXT, created REAL);
         CREATE TABLE IF NOT EXISTS poll_votes(message_id INTEGER, user_id INTEGER, choice INTEGER, PRIMARY KEY(message_id,user_id));
         CREATE TABLE IF NOT EXISTS suggestion_votes(message_id INTEGER, user_id INTEGER, choice INTEGER, PRIMARY KEY(message_id,user_id));
+        CREATE TABLE IF NOT EXISTS invite_totals(guild_id INTEGER, inviter_id INTEGER, joins INTEGER DEFAULT 0, PRIMARY KEY(guild_id,inviter_id));
         ''')
         # Migrate existing SQLite databases without discarding prior settings.
         cur = await db.execute('PRAGMA table_info(config)')
         columns = {row[1] for row in await cur.fetchall()}
-        for name in ('suggestion_ch', 'autorole'):
+        for name in ('suggestion_ch', 'autorole', 'farewell_ch', 'invite_ch', 'boost_ch'):
             if name not in columns:
                 await db.execute(f'ALTER TABLE config ADD COLUMN {name} INTEGER')
         await db.commit()
 
 async def get_config(gid):
     async with aiosqlite.connect(DB_PATH) as db:
-        cur = await db.execute('SELECT guild_name,java,bedrock,welcome_ch,log_ch,ticket_cat,staff_role,rules,verify_role,suggestion_ch,autorole FROM config WHERE guild_id=?', (gid,))
+        cur = await db.execute('SELECT guild_name,java,bedrock,welcome_ch,log_ch,ticket_cat,staff_role,rules,verify_role,suggestion_ch,autorole,farewell_ch,invite_ch,boost_ch FROM config WHERE guild_id=?', (gid,))
         row = await cur.fetchone()
-    if row is None: return ('Latam Net', None, None, None, None, None, None, None, None, None, None)
+    if row is None: return ('Latam Net', None, None, None, None, None, None, None, None, None, None, None, None, None)
     return row
 
 async def set_config(gid, field, value):
-    allowed = {'guild_name','java','bedrock','welcome_ch','log_ch','ticket_cat','staff_role','rules','verify_role','suggestion_ch','autorole'}
+    allowed = {'guild_name','java','bedrock','welcome_ch','log_ch','ticket_cat','staff_role','rules','verify_role','suggestion_ch','autorole','farewell_ch','invite_ch','boost_ch'}
     if field not in allowed: raise ValueError('Campo de configuración no permitido')
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute('INSERT OR IGNORE INTO config(guild_id) VALUES(?)', (gid,))
@@ -182,8 +185,31 @@ class SuggestionView(discord.ui.View):
     @discord.ui.button(label='No apoyar',emoji='👎',style=discord.ButtonStyle.secondary,custom_id='latam:suggestion:down')
     async def down(self,interaction,button): await self.cast(interaction,0)
 
+async def refresh_invite_cache(guild):
+    """Snapshot invite counters for the next join; requires Manage Server permission."""
+    try:
+        invites = await guild.invites()
+        bot.invite_cache[guild.id] = {invite.code: invite.uses or 0 for invite in invites}
+    except (discord.Forbidden, discord.HTTPException):
+        bot.invite_cache[guild.id] = None
+
 @bot.event
-async def on_ready(): print(f'Latam Bot conectado como {bot.user}')
+async def on_ready():
+    for guild in bot.guilds:
+        await refresh_invite_cache(guild)
+    print(f'Latam Bot conectado como {bot.user}; invitaciones sincronizadas donde hay permiso.')
+
+@bot.event
+async def on_invite_create(invite):
+    cache=bot.invite_cache.get(invite.guild.id)
+    if cache is not None:
+        cache[invite.code]=invite.uses or 0
+
+@bot.event
+async def on_invite_delete(invite):
+    cache=bot.invite_cache.get(invite.guild.id)
+    if cache is not None:
+        cache.pop(invite.code,None)
 
 @bot.event
 async def on_member_join(member):
@@ -192,16 +218,95 @@ async def on_member_join(member):
     if auto_role:
         try: await member.add_roles(auto_role,reason='Rol automático de Latam Bot')
         except discord.HTTPException: pass
-    channel=member.guild.get_channel(cfg[3]) if cfg[3] else None
-    if channel:
-        e=discord.Embed(title=f'¡Bienvenido/a a {cfg[0]}! ⛏️',description=f'Qué bueno tenerte, {member.mention}. Revisa las reglas y prepárate para jugar.',color=BRAND)
-        e.set_thumbnail(url=member.display_avatar.url); footer(e,cfg[0]); await channel.send(embed=e)
+
+    used_invite=None
+    cache=bot.invite_cache.get(member.guild.id)
+    if cache is not None:
+        try:
+            invites=await member.guild.invites()
+            for invite in invites:
+                old_uses=cache.get(invite.code,0)
+                new_uses=invite.uses or 0
+                if new_uses>old_uses:
+                    used_invite=invite
+                    break
+            bot.invite_cache[member.guild.id]={invite.code:invite.uses or 0 for invite in invites}
+        except (discord.Forbidden,discord.HTTPException):
+            bot.invite_cache[member.guild.id]=None
+
+    invite_desc='No se pudo identificar (permisos o invitación personalizada).' 
+    inviter_total=None
+    if used_invite:
+        code=used_invite.code
+        inviter=used_invite.inviter
+        invite_desc=f'`{code}` · usos de este enlace: **{used_invite.uses or 0}**'
+        if inviter:
+            async with aiosqlite.connect(DB_PATH) as db:
+                await db.execute('INSERT INTO invite_totals(guild_id,inviter_id,joins) VALUES(?,?,1) ON CONFLICT(guild_id,inviter_id) DO UPDATE SET joins=joins+1',(member.guild.id,inviter.id))
+                cur=await db.execute('SELECT joins FROM invite_totals WHERE guild_id=? AND inviter_id=?',(member.guild.id,inviter.id))
+                inviter_total=(await cur.fetchone())[0]
+                await db.commit()
+            invite_desc=f'Invitó: {inviter.mention}\nEnlace: `{code}` · usos del enlace: **{used_invite.uses or 0}** · miembros identificados con sus invitaciones: **{inviter_total}**'
+
+    welcome_channel=member.guild.get_channel(cfg[3]) if cfg[3] else None
+    if welcome_channel:
+        e=discord.Embed(title=f'¡Bienvenido/a a {cfg[0]}! ⛏️',description=f'Hola {member.mention}, qué bueno verte por aquí. Revisa las reglas y disfruta el servidor.',color=GREEN)
+        e.set_thumbnail(url=member.display_avatar.url)
+        e.add_field(name='Miembro',value=f'{member} · {member.mention}',inline=False)
+        e.add_field(name='Miembros en Discord',value=str(member.guild.member_count or '—'),inline=True)
+        e.add_field(name='Invitación usada',value=invite_desc[:1000],inline=False)
+        footer(e,cfg[0])
+        await welcome_channel.send(embed=e,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+
+    invite_channel=member.guild.get_channel(cfg[13]) if cfg[13] else None
+    if invite_channel:
+        e=discord.Embed(title='🔗 Invitación registrada',description=f'{member.mention} se unió.',color=BRAND)
+        e.add_field(name='Invitación usada',value=invite_desc[:1000],inline=False)
+        footer(e,cfg[0]); await invite_channel.send(embed=e,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+
     account_age=(discord.utils.utcnow()-member.created_at).days
-    note=f'{member.mention} se unió. Cuenta creada hace {account_age} días.'
-    await send_log(member.guild,'📥 Nuevo miembro',note,GREEN)
+    await send_log(member.guild,'📥 Nuevo miembro',f'{member.mention} se unió. Cuenta creada hace {account_age} días.',GREEN)
 
 @bot.event
-async def on_member_remove(member): await send_log(member.guild,'👋 Miembro salió',f'{member} (`{member.id}`) salió del servidor.',RED)
+async def on_member_remove(member):
+    cfg=await get_config(member.guild.id)
+    channel=member.guild.get_channel(cfg[11]) if cfg[11] else None
+    if channel:
+        e=discord.Embed(title='Un miembro ha salido',description=f'{member.mention} (`{member.id}`) abandonó **{member.guild.name}**.',color=RED)
+        e.add_field(name='Miembros restantes',value=str(member.guild.member_count or '—'),inline=True)
+        footer(e,cfg[0])
+        await channel.send(embed=e,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+    await send_log(member.guild,'👋 Miembro salió',f'{member.mention} (`{member.id}`) abandonó {member.guild.name}.',RED)
+
+@bot.event
+async def on_member_update(before,after):
+    started=before.premium_since is None and after.premium_since is not None
+    ended=before.premium_since is not None and after.premium_since is None
+    if not (started or ended): return
+    cfg=await get_config(after.guild.id)
+    channel=after.guild.get_channel(cfg[14]) if cfg[14] else None
+    if not channel: return
+    if started:
+        title='🚀 ¡Nuevo boost!'
+        description=f'¡Gracias {after.mention} por apoyar a **{after.guild.name}** con un boost! 💜'
+        color=0xF47FFF
+    else:
+        title='💜 Boost finalizado'
+        description=f'El boost de {after.mention} ya no está activo. ¡Gracias por haber apoyado a **{after.guild.name}**!'
+        color=BRAND
+    e=discord.Embed(title=title,description=description,color=color)
+    e.add_field(name='Boosts actuales',value=str(after.guild.premium_subscription_count or 0),inline=True)
+    footer(e,cfg[0])
+    await channel.send(embed=e,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+    await send_log(after.guild,title,description,color)
+
+@bot.event
+async def on_guild_join(guild):
+    await refresh_invite_cache(guild)
+
+@bot.event
+async def on_guild_remove(guild):
+    bot.invite_cache.pop(guild.id,None)
 @bot.event
 async def on_message_delete(message):
     if message.guild and not message.author.bot: await send_log(message.guild,'🗑️ Mensaje eliminado',f'Autor: {message.author.mention}\nCanal: {message.channel.mention}\nContenido: {(message.content or "(sin texto)")[:1800]}',GOLD)
@@ -214,7 +319,7 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 @bot.tree.command(name='ip',description='Muestra las direcciones configuradas de Minecraft')
@@ -290,6 +395,7 @@ async def configuracion(i:discord.Interaction):
     e.add_field(name='Nombre',value=cfg[0],inline=True); e.add_field(name='Java',value=cfg[1] or 'Sin configurar',inline=True); e.add_field(name='Bedrock',value=cfg[2] or 'Sin configurar',inline=True)
     e.add_field(name='Bienvenidas',value=mention(cfg[3]),inline=True); e.add_field(name='Registros',value=mention(cfg[4]),inline=True); e.add_field(name='Categoría tickets',value=mention(cfg[5]),inline=True)
     e.add_field(name='Rol staff',value=f'<@&{cfg[6]}>' if cfg[6] else 'Administradores',inline=True); e.add_field(name='Rol verificación',value=f'<@&{cfg[8]}>' if cfg[8] else 'Desactivada',inline=True); e.add_field(name='Sugerencias',value=f'<#{cfg[9]}>' if cfg[9] else 'Canal actual',inline=True); e.add_field(name='Rol automático',value=f'<@&{cfg[10]}>' if cfg[10] else 'Desactivado',inline=True)
+    e.add_field(name='Despedidas',value=f'<#{cfg[11]}>' if cfg[11] else 'Desactivadas',inline=True); e.add_field(name='Invitaciones',value=f'<#{cfg[12]}>' if cfg[12] else 'Desactivadas',inline=True); e.add_field(name='Boosts',value=f'<#{cfg[13]}>' if cfg[13] else 'Desactivados',inline=True)
     await i.response.send_message(embed=e,ephemeral=True)
 
 @bot.tree.command(name='configurar_ip',description='Configura dirección Java y/o Bedrock (admin)')
@@ -305,6 +411,34 @@ async def configurar_ip(i:discord.Interaction,java:str|None=None,bedrock:str|Non
 @app_commands.default_permissions(administrator=True)
 async def configurar_bienvenida(i:discord.Interaction,canal:discord.TextChannel):
     await set_config(i.guild.id,'welcome_ch',canal.id); await i.response.send_message(f'✅ Bienvenidas en {canal.mention}.',ephemeral=True)
+
+@bot.tree.command(name='configurar_despedidas',description='Define el canal de despedidas; sin canal las desactiva (admin)')
+@app_commands.default_permissions(administrator=True)
+async def configurar_despedidas(i:discord.Interaction,canal:discord.TextChannel|None=None):
+    await set_config(i.guild.id,'farewell_ch',canal.id if canal else None)
+    await i.response.send_message(f'✅ Despedidas en {canal.mention}.' if canal else '✅ Despedidas desactivadas.',ephemeral=True)
+
+@bot.tree.command(name='configurar_invitaciones',description='Define el canal de registros de invitaciones; sin canal los desactiva (admin)')
+@app_commands.default_permissions(administrator=True)
+async def configurar_invitaciones(i:discord.Interaction,canal:discord.TextChannel|None=None):
+    await set_config(i.guild.id,'invite_ch',canal.id if canal else None)
+    await i.response.send_message(f'✅ Registros de invitaciones en {canal.mention}.' if canal else '✅ Registros de invitaciones desactivados.',ephemeral=True)
+
+@bot.tree.command(name='configurar_boosts',description='Define el canal de avisos de boosts; sin canal los desactiva (admin)')
+@app_commands.default_permissions(administrator=True)
+async def configurar_boosts(i:discord.Interaction,canal:discord.TextChannel|None=None):
+    await set_config(i.guild.id,'boost_ch',canal.id if canal else None)
+    await i.response.send_message(f'✅ Avisos de boosts en {canal.mention}.' if canal else '✅ Avisos de boosts desactivados.',ephemeral=True)
+
+@bot.tree.command(name='invitaciones',description='Consulta invitaciones registradas para un usuario')
+@app_commands.default_permissions(manage_guild=True)
+async def invitaciones(i:discord.Interaction,miembro:discord.Member|None=None):
+    target=miembro or i.user
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur=await db.execute('SELECT joins FROM invite_totals WHERE guild_id=? AND inviter_id=?',(i.guild.id,target.id))
+        row=await cur.fetchone()
+    total=row[0] if row else 0
+    await i.response.send_message(f'🔗 **{target.display_name}** tiene **{total}** invitación(es) identificada(s) desde que Latam Bot empezó a registrarlas.',ephemeral=True)
 
 @bot.tree.command(name='configurar_registros',description='Define el canal de registros y transcripciones (admin)')
 @app_commands.default_permissions(administrator=True)
