@@ -284,7 +284,7 @@ async def on_member_update(before,after):
     ended=before.premium_since is not None and after.premium_since is None
     if not (started or ended): return
     cfg=await get_config(after.guild.id)
-    channel=after.guild.get_channel(cfg[14]) if cfg[14] else None
+    channel=after.guild.get_channel(cfg[13]) if cfg[13] else None
     if not channel: return
     if started:
         title='🚀 ¡Nuevo boost!'
