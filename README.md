@@ -11,7 +11,7 @@ Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de M
 - Moderación adicional: `/bloquear`, `/desbloquear`, `/slowmode`, `/tickets_abiertos`; SQLite conserva configuración, tickets, advertencias y votos.
 
 ## Preparación e instalación
-1. En Discord Developer Portal crea una aplicación y un bot; copia el token como secreto.
+1. En Discord Developer Portal crea una aplicación y un bot; copia el token como secreto. En la pestaña Bot activa **Server Members Intent** para que funcionen bienvenidas y autorol.
 2. Invita el bot con scopes `bot` y `applications.commands`. Permisos necesarios según funciones: ver canales, enviar mensajes, insertar enlaces, leer historial, gestionar canales (tickets), gestionar mensajes (limpiar/encuestas), moderar miembros, expulsar y banear, gestionar roles (verificación y autorol). Mantén el rol del bot por encima de los roles que deba asignar o moderar.
 3. En `latam_bot/.env` escribe solo la variable `DISCORD_TOKEN=tu_token_real`. El archivo `.env` ya está ignorado por Git; no lo subas ni pegues aquí. `.env.example` es solo una plantilla sin token.
 4. Python 3.10 o posterior:
