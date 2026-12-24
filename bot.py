@@ -258,7 +258,7 @@ async def on_member_join(member):
         footer(e,cfg[0])
         await welcome_channel.send(embed=e,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
 
-    invite_channel=member.guild.get_channel(cfg[13]) if cfg[13] else None
+    invite_channel=member.guild.get_channel(cfg[12]) if cfg[12] else None
     if invite_channel:
         e=discord.Embed(title='🔗 Invitación registrada',description=f'{member.mention} se unió.',color=BRAND)
         e.add_field(name='Invitación usada',value=invite_desc[:1000],inline=False)
