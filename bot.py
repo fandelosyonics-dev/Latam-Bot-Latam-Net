@@ -20,6 +20,8 @@ class LatamBot(commands.Bot):
         await db_init()
         self.add_view(TicketPanel())
         self.add_view(TicketControls())
+        self.add_view(PollView())
+        self.add_view(SuggestionView())
         try:
             synced = await self.tree.sync()
             print(f'{len(synced)} comandos sincronizados.')
@@ -31,21 +33,29 @@ bot = LatamBot(command_prefix='!', intents=intents)
 async def db_init():
     async with aiosqlite.connect(DB_PATH) as db:
         await db.executescript('''
-        CREATE TABLE IF NOT EXISTS config(guild_id INTEGER PRIMARY KEY, guild_name TEXT DEFAULT 'Latam Net', java TEXT, bedrock TEXT, welcome_ch INTEGER, log_ch INTEGER, ticket_cat INTEGER, staff_role INTEGER, rules TEXT, verify_role INTEGER);
+        CREATE TABLE IF NOT EXISTS config(guild_id INTEGER PRIMARY KEY, guild_name TEXT DEFAULT 'Latam Net', java TEXT, bedrock TEXT, welcome_ch INTEGER, log_ch INTEGER, ticket_cat INTEGER, staff_role INTEGER, rules TEXT, verify_role INTEGER, suggestion_ch INTEGER, autorole INTEGER);
         CREATE TABLE IF NOT EXISTS tickets(channel_id INTEGER PRIMARY KEY, guild_id INTEGER, owner_id INTEGER, kind TEXT, claimed_by INTEGER, created REAL);
         CREATE TABLE IF NOT EXISTS warns(id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, user_id INTEGER, moderator_id INTEGER, reason TEXT, created REAL);
+        CREATE TABLE IF NOT EXISTS poll_votes(message_id INTEGER, user_id INTEGER, choice INTEGER, PRIMARY KEY(message_id,user_id));
+        CREATE TABLE IF NOT EXISTS suggestion_votes(message_id INTEGER, user_id INTEGER, choice INTEGER, PRIMARY KEY(message_id,user_id));
         ''')
+        # Migrate existing SQLite databases without discarding prior settings.
+        cur = await db.execute('PRAGMA table_info(config)')
+        columns = {row[1] for row in await cur.fetchall()}
+        for name in ('suggestion_ch', 'autorole'):
+            if name not in columns:
+                await db.execute(f'ALTER TABLE config ADD COLUMN {name} INTEGER')
         await db.commit()
 
 async def get_config(gid):
     async with aiosqlite.connect(DB_PATH) as db:
-        cur = await db.execute('SELECT guild_name,java,bedrock,welcome_ch,log_ch,ticket_cat,staff_role,rules,verify_role FROM config WHERE guild_id=?', (gid,))
+        cur = await db.execute('SELECT guild_name,java,bedrock,welcome_ch,log_ch,ticket_cat,staff_role,rules,verify_role,suggestion_ch,autorole FROM config WHERE guild_id=?', (gid,))
         row = await cur.fetchone()
-    if row is None: return ('Latam Net', None, None, None, None, None, None, None, None)
+    if row is None: return ('Latam Net', None, None, None, None, None, None, None, None, None, None)
     return row
 
 async def set_config(gid, field, value):
-    allowed = {'guild_name','java','bedrock','welcome_ch','log_ch','ticket_cat','staff_role','rules','verify_role'}
+    allowed = {'guild_name','java','bedrock','welcome_ch','log_ch','ticket_cat','staff_role','rules','verify_role','suggestion_ch','autorole'}
     if field not in allowed: raise ValueError('Campo de configuración no permitido')
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute('INSERT OR IGNORE INTO config(guild_id) VALUES(?)', (gid,))
@@ -140,12 +150,48 @@ class TicketSelect(discord.ui.Select):
 class TicketPanel(discord.ui.View):
     def __init__(self): super().__init__(timeout=None); self.add_item(TicketSelect())
 
+class PollView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    async def cast(self, interaction, choice):
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute('INSERT INTO poll_votes(message_id,user_id,choice) VALUES(?,?,?) ON CONFLICT(message_id,user_id) DO UPDATE SET choice=excluded.choice',(interaction.message.id,interaction.user.id,choice))
+            cur=await db.execute('SELECT choice,COUNT(*) FROM poll_votes WHERE message_id=? GROUP BY choice',(interaction.message.id,))
+            counts=dict(await cur.fetchall())
+        embed=interaction.message.embeds[0]
+        embed.set_field_at(0,name='👍 Sí',value=str(counts.get(1,0)),inline=True)
+        embed.set_field_at(1,name='👎 No',value=str(counts.get(0,0)),inline=True)
+        await interaction.response.edit_message(embed=embed,view=self)
+    @discord.ui.button(label='Sí',emoji='👍',style=discord.ButtonStyle.success,custom_id='latam:poll:yes')
+    async def yes(self,interaction,button): await self.cast(interaction,1)
+    @discord.ui.button(label='No',emoji='👎',style=discord.ButtonStyle.danger,custom_id='latam:poll:no')
+    async def no(self,interaction,button): await self.cast(interaction,0)
+
+class SuggestionView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    async def cast(self, interaction, choice):
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute('INSERT INTO suggestion_votes(message_id,user_id,choice) VALUES(?,?,?) ON CONFLICT(message_id,user_id) DO UPDATE SET choice=excluded.choice',(interaction.message.id,interaction.user.id,choice))
+            cur=await db.execute('SELECT choice,COUNT(*) FROM suggestion_votes WHERE message_id=? GROUP BY choice',(interaction.message.id,))
+            counts=dict(await cur.fetchall())
+        embed=interaction.message.embeds[0]
+        embed.set_field_at(0,name='👍 Apoyos',value=str(counts.get(1,0)),inline=True)
+        embed.set_field_at(1,name='👎 En contra',value=str(counts.get(0,0)),inline=True)
+        await interaction.response.edit_message(embed=embed,view=self)
+    @discord.ui.button(label='Apoyar',emoji='👍',style=discord.ButtonStyle.success,custom_id='latam:suggestion:up')
+    async def up(self,interaction,button): await self.cast(interaction,1)
+    @discord.ui.button(label='No apoyar',emoji='👎',style=discord.ButtonStyle.secondary,custom_id='latam:suggestion:down')
+    async def down(self,interaction,button): await self.cast(interaction,0)
+
 @bot.event
 async def on_ready(): print(f'Latam Bot conectado como {bot.user}')
 
 @bot.event
 async def on_member_join(member):
     cfg=await get_config(member.guild.id)
+    auto_role=member.guild.get_role(cfg[10]) if cfg[10] else None
+    if auto_role:
+        try: await member.add_roles(auto_role,reason='Rol automático de Latam Bot')
+        except discord.HTTPException: pass
     channel=member.guild.get_channel(cfg[3]) if cfg[3] else None
     if channel:
         e=discord.Embed(title=f'¡Bienvenido/a a {cfg[0]}! ⛏️',description=f'Qué bueno tenerte, {member.mention}. Revisa las reglas y prepárate para jugar.',color=BRAND)
@@ -168,7 +214,7 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar`\n\n**Staff**\n`/configuracion` · `/mod` · `/tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 @bot.tree.command(name='ip',description='Muestra las direcciones configuradas de Minecraft')
@@ -243,7 +289,7 @@ async def configuracion(i:discord.Interaction):
     e=discord.Embed(title='Configuración de Latam Bot',color=BRAND)
     e.add_field(name='Nombre',value=cfg[0],inline=True); e.add_field(name='Java',value=cfg[1] or 'Sin configurar',inline=True); e.add_field(name='Bedrock',value=cfg[2] or 'Sin configurar',inline=True)
     e.add_field(name='Bienvenidas',value=mention(cfg[3]),inline=True); e.add_field(name='Registros',value=mention(cfg[4]),inline=True); e.add_field(name='Categoría tickets',value=mention(cfg[5]),inline=True)
-    e.add_field(name='Rol staff',value=f'<@&{cfg[6]}>' if cfg[6] else 'Administradores',inline=True); e.add_field(name='Rol verificación',value=f'<@&{cfg[8]}>' if cfg[8] else 'Desactivada',inline=True)
+    e.add_field(name='Rol staff',value=f'<@&{cfg[6]}>' if cfg[6] else 'Administradores',inline=True); e.add_field(name='Rol verificación',value=f'<@&{cfg[8]}>' if cfg[8] else 'Desactivada',inline=True); e.add_field(name='Sugerencias',value=f'<#{cfg[9]}>' if cfg[9] else 'Canal actual',inline=True); e.add_field(name='Rol automático',value=f'<@&{cfg[10]}>' if cfg[10] else 'Desactivado',inline=True)
     await i.response.send_message(embed=e,ephemeral=True)
 
 @bot.tree.command(name='configurar_ip',description='Configura dirección Java y/o Bedrock (admin)')
@@ -352,6 +398,107 @@ async def banear(i:discord.Interaction,miembro:discord.Member,motivo:str='Sin mo
         await miembro.ban(reason=f'{i.user}: {motivo}',delete_message_days=0); await i.response.send_message(f'🔨 Baneé a {miembro}.',ephemeral=True)
         await send_log(i.guild,'🔨 Miembro baneado',f'{miembro} por {i.user.mention}. Motivo: {motivo}',RED)
     except discord.Forbidden: await i.response.send_message('Me faltan permisos o el rol del miembro está por encima del mío.',ephemeral=True)
+
+@bot.tree.command(name='perfil',description='Muestra el perfil y actividad de un miembro de Discord')
+async def perfil(i:discord.Interaction,miembro:discord.Member|None=None):
+    member=miembro or i.user
+    e=discord.Embed(title=f'Perfil de {member.display_name}',color=BRAND)
+    e.set_thumbnail(url=member.display_avatar.url)
+    e.add_field(name='Cuenta creada',value=discord.utils.format_dt(member.created_at,'D'),inline=True)
+    e.add_field(name='Entró al servidor',value=discord.utils.format_dt(member.joined_at,'D') if member.joined_at else 'No disponible',inline=True)
+    roles=[r.mention for r in reversed(member.roles) if not r.is_default()]
+    e.add_field(name=f'Roles ({len(roles)})',value=' '.join(roles[:15]) if roles else 'Sin roles',inline=False)
+    await i.response.send_message(embed=footer(e,(await get_config(i.guild.id))[0]))
+
+@bot.tree.command(name='serverinfo',description='Muestra información y estadísticas de este Discord')
+async def serverinfo(i:discord.Interaction):
+    g=i.guild; cfg=await get_config(g.id)
+    e=discord.Embed(title=f'🏰 {g.name}',color=BRAND)
+    if g.icon: e.set_thumbnail(url=g.icon.url)
+    e.add_field(name='Miembros',value=str(g.member_count or '—'),inline=True)
+    e.add_field(name='Canales',value=str(len(g.channels)),inline=True)
+    e.add_field(name='Roles',value=str(len(g.roles)),inline=True)
+    e.add_field(name='Creado',value=discord.utils.format_dt(g.created_at,'D'),inline=True)
+    e.add_field(name='Dueño',value=f'<@{g.owner_id}>',inline=True)
+    e.add_field(name='Minecraft',value=('Java configurado' if cfg[1] else 'Java sin configurar')+' · '+('Bedrock configurado' if cfg[2] else 'Bedrock sin configurar'),inline=False)
+    await i.response.send_message(embed=footer(e,cfg[0]))
+
+@bot.tree.command(name='encuesta',description='Publica una encuesta Sí/No en este canal')
+@app_commands.default_permissions(manage_messages=True)
+async def encuesta(i:discord.Interaction,pregunta:str):
+    e=discord.Embed(title='📊 Encuesta',description=pregunta[:3500],color=BRAND,timestamp=discord.utils.utcnow())
+    e.add_field(name='👍 Sí',value='0',inline=True); e.add_field(name='👎 No',value='0',inline=True)
+    e.set_footer(text=f'Encuesta creada por {i.user.display_name} • Puedes cambiar tu voto')
+    msg=await i.channel.send(embed=e,view=PollView())
+    await i.response.send_message(f'Encuesta publicada: {msg.jump_url}',ephemeral=True)
+
+@bot.tree.command(name='sugerencia',description='Envía una sugerencia para la comunidad')
+@app_commands.describe(texto='Describe tu idea para Latam Net')
+async def sugerencia(i:discord.Interaction,texto:str):
+    cfg=await get_config(i.guild.id); channel=i.guild.get_channel(cfg[9]) if cfg[9] else i.channel
+    e=discord.Embed(title='💡 Nueva sugerencia',description=texto[:3500],color=BRAND,timestamp=discord.utils.utcnow())
+    e.add_field(name='👍 Apoyos',value='0',inline=True); e.add_field(name='👎 En contra',value='0',inline=True)
+    e.set_author(name=i.user.display_name,icon_url=i.user.display_avatar.url)
+    msg=await channel.send(embed=footer(e,cfg[0]),view=SuggestionView())
+    await i.response.send_message(f'✅ Tu sugerencia quedó publicada en {channel.mention}.',ephemeral=True)
+    await send_log(i.guild,'💡 Sugerencia enviada',f'{i.user.mention} publicó una sugerencia: {msg.jump_url}',GREEN)
+
+@bot.tree.command(name='anunciar',description='Publica un anuncio oficial en un canal (admin)')
+@app_commands.default_permissions(administrator=True)
+async def anunciar(i:discord.Interaction,canal:discord.TextChannel,titulo:str,texto:str):
+    e=discord.Embed(title=titulo[:250],description=texto[:4000],color=BRAND,timestamp=discord.utils.utcnow())
+    if i.guild.icon: e.set_author(name=i.guild.name,icon_url=i.guild.icon.url)
+    else: e.set_author(name=i.guild.name)
+    msg=await canal.send(embed=e,allowed_mentions=discord.AllowedMentions.none())
+    await i.response.send_message(f'📣 Anuncio publicado en {canal.mention}: {msg.jump_url}',ephemeral=True)
+    await send_log(i.guild,'📣 Anuncio publicado',f'{i.user.mention} publicó en {canal.mention}.',GREEN)
+
+@bot.tree.command(name='configurar_sugerencias',description='Define el canal para publicar sugerencias (admin)')
+@app_commands.default_permissions(administrator=True)
+async def configurar_sugerencias(i:discord.Interaction,canal:discord.TextChannel):
+    await set_config(i.guild.id,'suggestion_ch',canal.id)
+    await i.response.send_message(f'✅ Las sugerencias se publicarán en {canal.mention}.',ephemeral=True)
+
+@bot.tree.command(name='configurar_autorol',description='Configura el rol que recibirán los miembros nuevos; omite rol para apagar (admin)')
+@app_commands.default_permissions(administrator=True)
+async def configurar_autorol(i:discord.Interaction,rol:discord.Role|None=None):
+    if rol and rol>=i.guild.me.top_role: return await i.response.send_message('Mueve mi rol por encima del rol automático para poder asignarlo.',ephemeral=True)
+    await set_config(i.guild.id,'autorole',rol.id if rol else None)
+    await i.response.send_message(f'✅ Rol automático: {rol.mention}.' if rol else '✅ Rol automático desactivado.',ephemeral=True)
+
+@bot.tree.command(name='bloquear',description='Cierra este canal para usuarios comunes (moderación)')
+@app_commands.default_permissions(manage_channels=True)
+async def bloquear(i:discord.Interaction):
+    ow=i.channel.overwrites_for(i.guild.default_role); ow.send_messages=False
+    await i.channel.set_permissions(i.guild.default_role,overwrite=ow,reason=f'Canal bloqueado por {i.user}')
+    await i.response.send_message('🔒 Canal bloqueado para @everyone.')
+    await send_log(i.guild,'🔒 Canal bloqueado',f'{i.user.mention} bloqueó {i.channel.mention}.',GOLD)
+
+@bot.tree.command(name='desbloquear',description='Vuelve a permitir mensajes en este canal (moderación)')
+@app_commands.default_permissions(manage_channels=True)
+async def desbloquear(i:discord.Interaction):
+    ow=i.channel.overwrites_for(i.guild.default_role); ow.send_messages=None
+    await i.channel.set_permissions(i.guild.default_role,overwrite=ow,reason=f'Canal desbloqueado por {i.user}')
+    await i.response.send_message('🔓 Se restauró el permiso de @everyone en este canal.')
+    await send_log(i.guild,'🔓 Canal desbloqueado',f'{i.user.mention} desbloqueó {i.channel.mention}.',GREEN)
+
+@bot.tree.command(name='slowmode',description='Configura el modo lento de este canal (moderación)')
+@app_commands.default_permissions(manage_channels=True)
+@app_commands.describe(segundos='0 para desactivar; máximo 21600 segundos')
+async def slowmode(i:discord.Interaction,segundos:app_commands.Range[int,0,21600]):
+    await i.channel.edit(slowmode_delay=segundos,reason=f'Modo lento configurado por {i.user}')
+    await i.response.send_message('Modo lento desactivado.' if segundos==0 else f'🐢 Modo lento: {segundos} segundos entre mensajes.')
+
+@bot.tree.command(name='tickets_abiertos',description='Muestra los tickets abiertos en este servidor (staff)')
+@app_commands.default_permissions(manage_channels=True)
+async def tickets_abiertos(i:discord.Interaction):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur=await db.execute('SELECT channel_id,owner_id,kind,claimed_by,created FROM tickets WHERE guild_id=? ORDER BY created',(i.guild.id,)); rows=await cur.fetchall()
+    if not rows: return await i.response.send_message('No hay tickets abiertos.',ephemeral=True)
+    lines=[]
+    for cid,owner,kind,claimed,created in rows[:30]:
+        lines.append(f'<#{cid}> · {kind} · <@{owner}>'+ (f' · staff: <@{claimed}>' if claimed else ' · sin asignar')+f' · <t:{int(created)}:R>')
+    await i.response.send_message(embed=discord.Embed(title=f'🎫 Tickets abiertos ({len(rows)})',description='\n'.join(lines),color=BRAND),ephemeral=True)
 
 @bot.tree.command(name='latencia',description='Comprueba si Latam Bot responde')
 async def latencia(i:discord.Interaction): await i.response.send_message(f'🏓 Latam Bot responde. Latencia: {round(bot.latency*1000)} ms.',ephemeral=True)
