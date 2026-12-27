@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 from mcstatus import JavaServer, BedrockServer
+from extra_commands import EXTRA_COMMANDS
 
 load_dotenv()
 TOKEN = os.getenv('DISCORD_TOKEN', '').strip()
@@ -24,6 +25,8 @@ class LatamBot(commands.Bot):
         self.add_view(TicketControls())
         self.add_view(PollView())
         self.add_view(SuggestionView())
+        for extra_command in EXTRA_COMMANDS:
+            self.tree.add_command(extra_command)
         try:
             synced = await self.tree.sync()
             print(f'{len(synced)} comandos sincronizados.')
@@ -43,7 +46,6 @@ async def db_init():
         CREATE TABLE IF NOT EXISTS suggestion_votes(message_id INTEGER, user_id INTEGER, choice INTEGER, PRIMARY KEY(message_id,user_id));
         CREATE TABLE IF NOT EXISTS invite_totals(guild_id INTEGER, inviter_id INTEGER, joins INTEGER DEFAULT 0, PRIMARY KEY(guild_id,inviter_id));
         ''')
-        # Migrate existing SQLite databases without discarding prior settings.
         cur = await db.execute('PRAGMA table_info(config)')
         columns = {row[1] for row in await cur.fetchall()}
         for name in ('suggestion_ch', 'autorole', 'farewell_ch', 'invite_ch', 'boost_ch'):
@@ -235,7 +237,7 @@ async def on_member_join(member):
         except (discord.Forbidden,discord.HTTPException):
             bot.invite_cache[member.guild.id]=None
 
-    invite_desc='No se pudo identificar (permisos o invitación personalizada).' 
+    invite_desc='No se pudo identificar (permisos o invitación personalizada).'
     inviter_total=None
     if used_invite:
         code=used_invite.code
@@ -316,11 +318,10 @@ async def on_message_edit(before,after):
     if after.guild and not after.author.bot and before.content!=after.content:
         await send_log(after.guild,'✏️ Mensaje editado',f'Autor: {after.author.mention}\nCanal: {after.channel.mention}\nAntes: {(before.content or "(sin texto)")[:800]}\nDespués: {(after.content or "(sin texto)")[:800]}',GOLD)
 
-# Public commands
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 SHOP_URL = 'https://latam-shop.vercel.app'
@@ -468,7 +469,6 @@ async def verificar(i:discord.Interaction):
         await i.response.send_message(f'✅ Listo, ya tienes {role.mention}.',ephemeral=True)
     except discord.Forbidden: await i.response.send_message('No tengo permisos para asignar ese rol. Avisa al staff.',ephemeral=True)
 
-# Configuration commands (admin-only)
 @bot.tree.command(name='configuracion',description='Muestra la configuración actual del bot')
 @app_commands.default_permissions(administrator=True)
 async def configuracion(i:discord.Interaction):
@@ -558,7 +558,6 @@ async def panel_tickets(i:discord.Interaction):
     cfg=await get_config(i.guild.id); e=discord.Embed(title=f'🎫 Centro de soporte • {cfg[0]}',description='Elige una opción para abrir un canal privado con el staff. No compartas contraseñas ni tokens.',color=BRAND)
     await i.channel.send(embed=footer(e,cfg[0]),view=TicketPanel()); await i.response.send_message('✅ Panel de tickets publicado.',ephemeral=True)
 
-# Moderation commands
 @bot.tree.command(name='warn',description='Advierte a un miembro y registra el motivo (staff)')
 @app_commands.default_permissions(moderate_members=True)
 async def warn(i:discord.Interaction,miembro:discord.Member,motivo:str):
