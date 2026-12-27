@@ -86,7 +86,37 @@ async def staff_ok(interaction):
 async def current_ticket(channel_id):
     async with aiosqlite.connect(DB_PATH) as db:
         cur=await db.execute('SELECT owner_id,kind,claimed_by FROM tickets WHERE channel_id=?',(channel_id,))
-        return await cur.fetchone()
+        row=await cur.fetchone()
+    if row:
+        return row
+    # Import tickets opened by Latam Shop's service bot so the existing
+    # claim/close controls work with the persistent ticket system too.
+    try:
+        channel=bot.get_channel(channel_id)
+        if channel is None:
+            channel=await bot.fetch_channel(channel_id)
+        topic=channel.topic or ''
+        if not topic.startswith(('latam-shop-order:','latam-shop-cart:')):
+            return None
+        owner_id=None
+        if channel.overwrites:
+            for target, overwrite in channel.overwrites.items():
+                if isinstance(target, discord.Member) and overwrite.view_channel is True and not target.bot:
+                    owner_id=target.id
+                    break
+        if not owner_id:
+            match=re.search(r'<@!?([0-9]{17,20})>', ' '.join([m.content async for m in channel.history(limit=30)]))
+            if match: owner_id=int(match.group(1))
+        if not owner_id:
+            return None
+        kind='Compra Latam Shop'
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute('INSERT OR IGNORE INTO tickets(channel_id,guild_id,owner_id,kind,claimed_by,created) VALUES(?,?,?,?,?,?)',(channel.id,channel.guild.id,owner_id,kind,None,time.time()))
+            await db.commit()
+        return (owner_id,kind,None)
+    except Exception as exc:
+        print(f'No se pudo importar ticket de Latam Shop {channel_id}: {exc!r}')
+        return None
 
 async def close_ticket(channel, closer):
     row=await current_ticket(channel.id)
@@ -109,7 +139,7 @@ async def close_ticket(channel, closer):
 
 class TicketControls(discord.ui.View):
     def __init__(self): super().__init__(timeout=None)
-    @discord.ui.button(label='Tomar ticket',emoji='🙋',style=discord.ButtonStyle.success,custom_id='latam:ticket:claim')
+    @discord.ui.button(label='Atender ticket',emoji='🙋',style=discord.ButtonStyle.primary,custom_id='latam:ticket:claim')
     async def claim(self, interaction, button):
         row=await current_ticket(interaction.channel_id)
         if not row: return await interaction.response.send_message('Este ticket ya no está activo.',ephemeral=True)
