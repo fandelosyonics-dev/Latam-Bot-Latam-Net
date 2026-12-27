@@ -16,6 +16,7 @@ GREEN, RED, GOLD = 0x57F287, 0xED4245, 0xFEE75C
 intents = discord.Intents.default()
 intents.members = True
 intents.invites = True
+intents.message_content = True
 class LatamBot(commands.Bot):
     async def setup_hook(self):
         await db_init()
@@ -86,37 +87,7 @@ async def staff_ok(interaction):
 async def current_ticket(channel_id):
     async with aiosqlite.connect(DB_PATH) as db:
         cur=await db.execute('SELECT owner_id,kind,claimed_by FROM tickets WHERE channel_id=?',(channel_id,))
-        row=await cur.fetchone()
-    if row:
-        return row
-    # Import tickets opened by Latam Shop's service bot so the existing
-    # claim/close controls work with the persistent ticket system too.
-    try:
-        channel=bot.get_channel(channel_id)
-        if channel is None:
-            channel=await bot.fetch_channel(channel_id)
-        topic=channel.topic or ''
-        if not topic.startswith(('latam-shop-order:','latam-shop-cart:')):
-            return None
-        owner_id=None
-        if channel.overwrites:
-            for target, overwrite in channel.overwrites.items():
-                if isinstance(target, discord.Member) and overwrite.view_channel is True and not target.bot:
-                    owner_id=target.id
-                    break
-        if not owner_id:
-            match=re.search(r'<@!?([0-9]{17,20})>', ' '.join([m.content async for m in channel.history(limit=30)]))
-            if match: owner_id=int(match.group(1))
-        if not owner_id:
-            return None
-        kind='Compra Latam Shop'
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute('INSERT OR IGNORE INTO tickets(channel_id,guild_id,owner_id,kind,claimed_by,created) VALUES(?,?,?,?,?,?)',(channel.id,channel.guild.id,owner_id,kind,None,time.time()))
-            await db.commit()
-        return (owner_id,kind,None)
-    except Exception as exc:
-        print(f'No se pudo importar ticket de Latam Shop {channel_id}: {exc!r}')
-        return None
+        return await cur.fetchone()
 
 async def close_ticket(channel, closer):
     row=await current_ticket(channel.id)
@@ -139,7 +110,7 @@ async def close_ticket(channel, closer):
 
 class TicketControls(discord.ui.View):
     def __init__(self): super().__init__(timeout=None)
-    @discord.ui.button(label='Atender ticket',emoji='🙋',style=discord.ButtonStyle.primary,custom_id='latam:ticket:claim')
+    @discord.ui.button(label='Tomar ticket',emoji='🙋',style=discord.ButtonStyle.success,custom_id='latam:ticket:claim')
     async def claim(self, interaction, button):
         row=await current_ticket(interaction.channel_id)
         if not row: return await interaction.response.send_message('Este ticket ya no está activo.',ephemeral=True)
@@ -349,8 +320,25 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
+
+SHOP_URL = 'https://latam-shop.vercel.app'
+
+@bot.tree.command(name='shop',description='Abre Latam Shop')
+async def shop_slash(i:discord.Interaction):
+    cfg=await get_config(i.guild.id)
+    embed=discord.Embed(title='Latam Shop',url=SHOP_URL,description=f'[Abre la tienda oficial de Latam Net]({SHOP_URL})',color=BRAND)
+    embed.set_footer(text=f'{cfg[0]} • Latam Bot')
+    await i.response.send_message(embed=embed)
+
+@bot.command(name='shop')
+async def shop_prefix(ctx:commands.Context):
+    cfg=await get_config(ctx.guild.id) if ctx.guild else None
+    guild_name=cfg[0] if cfg else 'Latam Net'
+    embed=discord.Embed(title='Latam Shop',url=SHOP_URL,description=f'[Abre la tienda oficial de Latam Net]({SHOP_URL})',color=BRAND)
+    embed.set_footer(text=f'{guild_name} • Latam Bot')
+    await ctx.send(embed=embed)
 
 @bot.tree.command(name='ip',description='Muestra las direcciones configuradas de Minecraft')
 async def ip(i:discord.Interaction):
