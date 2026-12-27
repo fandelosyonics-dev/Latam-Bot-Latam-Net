@@ -3,7 +3,7 @@
 Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de Minecraft Java/Bedrock, bienvenida, despedidas, seguimiento de invitaciones y boosts, autorol, verificación por rol, tickets con transcripción, moderación, encuestas, sugerencias y anuncios.
 
 ## Funciones
-- Minecraft y tienda: `/ip`, `/estado`, `/jugadores` para Java y Bedrock; `/shop` y `!shop` publican un embed con enlace a [Latam Shop](https://latam-shop.vercel.app). Estado, versión, latencia y lista de jugadores cuando el servidor la publica.
+- Minecraft y tienda: `/ip`, `/estado`, `/jugadores` para Java y Bedrock; `/shop` y `!shop` publican un embed con enlace a [Latam Shop](https://latam-shop.vercel.app). `/invite` deja seleccionar duración (1h, 6h, 12h, 1d, 7d o sin vencimiento) y usos (1, 5, 10, 25, 50, 100 o ilimitados); `!invite 1d 5` crea una invitación de un día y cinco usos. En `!invite`, usa `0` para ilimitados y `never` para que no venza. `/invite` permite seleccionar duración y usos; `!invite 1d 5` crea un enlace de 1 día con 5 usos. Duraciones: `1h`, `6h`, `12h`, `1d`, `7d`, `never`; usos: `1`, `5`, `10`, `25`, `50`, `100` o `0` para ilimitados. Estado, versión, latencia y lista de jugadores cuando el servidor la publica.
 - Comunidad: `/ayuda`, `/reglas`, `/ticket`, `/verificar`, perfiles y estadísticas, bienvenida/despedida por canales separados, tracking de código de invitación y usos al entrar, avisos de boost/finalización y canal de invitaciones.
 - Tickets privados con Soporte, Tienda, Reporte y Otro; límite de dos por usuario; botón de staff para tomar el caso, cerrar y guardar transcripción.
 - Moderación: `/warn`, `/advertencias`, `/limpiar`, `/timeout`, `/expulsar`, `/banear`, con verificaciones de jerarquía y bitácora.
@@ -12,7 +12,7 @@ Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de M
 
 ## Preparación e instalación
 1. En Discord Developer Portal crea una aplicación y un bot; copia el token como secreto. En la pestaña **Bot** activa **Server Members Intent** para bienvenidas, despedidas, autorol y boosts, y **Message Content Intent** para que funcione `!shop`.
-2. Invita el bot con scopes `bot` y `applications.commands`. Dale los permisos que usarás: ver canales, enviar mensajes, insertar enlaces, leer historial, gestionar canales (tickets), gestionar mensajes (limpiar/encuestas), moderar miembros, expulsar/banear y gestionar roles (verificación/autorol). Para tracking de invitaciones, el bot también requiere **Manage Server / Administrar servidor**; el intent de invitaciones ya está habilitado en el código. Mantén el rol del bot por encima de los roles que deba asignar o moderar.
+2. Invita el bot con scopes `bot` y `applications.commands`. Dale los permisos que usarás: ver canales, enviar mensajes, insertar enlaces, crear invitaciones, leer historial, gestionar canales (tickets), gestionar mensajes (limpiar/encuestas), moderar miembros, expulsar/banear y gestionar roles (verificación/autorol). Para tracking de invitaciones, el bot también requiere **Manage Server / Administrar servidor**; el intent de invitaciones ya está habilitado en el código. Mantén el rol del bot por encima de los roles que deba asignar o moderar.
 3. En el archivo `.env` de la raíz escribe solo `DISCORD_TOKEN=tu_token_real`. `.env` ya está ignorado por Git; no lo subas ni pegues aquí. `.env.example` es una plantilla vacía.
 4. Con Python 3.10 o posterior instala e inicia desde la raíz del repositorio:
 
