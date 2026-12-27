@@ -9,6 +9,8 @@ Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de M
 - Moderación: `/warn`, `/advertencias`, `/limpiar`, `/timeout`, `/expulsar`, `/banear`, con verificaciones de jerarquía y bitácora.
 - Comunidad profesional: `/perfil`, `/serverinfo`, `/invitaciones`, encuestas Sí/No con votos persistentes, sugerencias con reacciones de apoyo y anuncios oficiales.
 - Moderación adicional: `/bloquear`, `/desbloquear`, `/slowmode`, `/tickets_abiertos`; SQLite conserva configuración, tickets, advertencias y votos.
+- 20 comandos nuevos: `/avatar`, `/userinfo`, `/roleinfo`, `/channelinfo`, `/botinfo`, `/ping`, `/dado`, `/moneda`, `/elegir`, `/8ball`, `/calcular` (aritmética segura), `/mayusculas`, `/minusculas`, `/invertir`, `/contar`, `/abrazo`, `/ship` (entretenimiento), `/top_invites`, `/boosters` y `/emojis`.
+- 20 comandos nuevos: `/avatar`, `/userinfo`, `/roleinfo`, `/channelinfo`, `/botinfo`, `/ping`, `/dado`, `/moneda`, `/elegir`, `/8ball`, `/calcular` (parser aritmético seguro, sin eval), `/mayusculas`, `/minusculas`, `/invertir`, `/contar`, `/abrazo`, `/ship` (solo entretenimiento), `/top_invites`, `/boosters` y `/emojis`.
 
 ## Preparación e instalación
 1. En Discord Developer Portal crea una aplicación y un bot; copia el token como secreto. En la pestaña **Bot** activa **Server Members Intent** para bienvenidas, despedidas, autorol y boosts, y **Message Content Intent** para que funcione `!shop`.
