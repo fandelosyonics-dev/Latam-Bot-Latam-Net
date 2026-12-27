@@ -320,10 +320,34 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 SHOP_URL = 'https://latam-shop.vercel.app'
+INVITE_DURATIONS = {'1h': 3600, '6h': 21600, '12h': 43200, '1d': 86400, '7d': 604800, 'never': 0}
+INVITE_DURATION_LABELS = {'1h': '1 hora', '6h': '6 horas', '12h': '12 horas', '1d': '1 día', '7d': '7 días', 'never': 'Sin vencimiento'}
+INVITE_USES = {1: '1 uso', 5: '5 usos', 10: '10 usos', 25: '25 usos', 50: '50 usos', 100: '100 usos', 0: 'Ilimitados'}
+
+async def create_user_invite(channel, user, duration_code, max_uses):
+    if isinstance(channel,discord.Thread):
+        channel=channel.parent
+    if duration_code not in INVITE_DURATIONS:
+        raise ValueError('Duración inválida')
+    if max_uses not in INVITE_USES:
+        raise ValueError('Cantidad de usos inválida')
+    permissions = channel.permissions_for(user)
+    if not permissions.create_instant_invite:
+        raise PermissionError('No tienes permiso para crear invitaciones en ese canal.')
+    try:
+        invite = await channel.create_invite(
+            max_age=INVITE_DURATIONS[duration_code],
+            max_uses=max_uses,
+            unique=True,
+            reason=f'Invitación creada por {user} desde Latam Bot',
+        )
+    except discord.Forbidden as exc:
+        raise PermissionError('Al bot le falta el permiso Crear invitación en ese canal.') from exc
+    return invite
 
 @bot.tree.command(name='shop',description='Abre Latam Shop')
 async def shop_slash(i:discord.Interaction):
@@ -339,6 +363,47 @@ async def shop_prefix(ctx:commands.Context):
     embed=discord.Embed(title='Latam Shop',url=SHOP_URL,description=f'[Abre la tienda oficial de Latam Net]({SHOP_URL})',color=BRAND)
     embed.set_footer(text=f'{guild_name} • Latam Bot')
     await ctx.send(embed=embed)
+
+@bot.tree.command(name='invite',description='Crea una invitación para este canal')
+@app_commands.choices(duracion=[app_commands.Choice(name=label,value=code) for code,label in INVITE_DURATION_LABELS.items()])
+@app_commands.choices(usos=[app_commands.Choice(name=label,value=value) for value,label in INVITE_USES.items()])
+@app_commands.describe(duracion='Cuánto tiempo será válida',usos='Cuántas veces se podrá usar')
+async def invite_slash(i:discord.Interaction,duracion:app_commands.Choice[str],usos:app_commands.Choice[int]):
+    if not isinstance(i.channel,(discord.TextChannel,discord.Thread,discord.VoiceChannel,discord.StageChannel)):
+        return await i.response.send_message('No puedo crear una invitación en este canal.',ephemeral=True)
+    try:
+        invite=await create_user_invite(i.channel,i.user,duracion.value,usos.value)
+    except PermissionError as exc:
+        return await i.response.send_message(str(exc),ephemeral=True)
+    except discord.HTTPException:
+        return await i.response.send_message('Discord no pudo crear la invitación. Revisa los permisos del canal e intenta otra vez.',ephemeral=True)
+    embed=discord.Embed(title='🔗 Invitación creada',description=f'[Usar invitación]({invite.url})',color=BRAND)
+    embed.add_field(name='Duración',value=INVITE_DURATION_LABELS[duracion.value],inline=True)
+    embed.add_field(name='Usos máximos',value=INVITE_USES[usos.value],inline=True)
+    embed.add_field(name='Canal',value=i.channel.mention,inline=True)
+    await i.response.send_message(embed=footer(embed,(await get_config(i.guild.id))[0]),ephemeral=True)
+
+@bot.command(name='invite')
+async def invite_prefix(ctx:commands.Context,duracion:str='1d',usos:int=0):
+    if ctx.guild is None or not isinstance(ctx.channel,(discord.TextChannel,discord.Thread,discord.VoiceChannel,discord.StageChannel)):
+        return await ctx.reply('Este comando solo funciona en un canal de servidor.')
+    duration_aliases={'1h':'1h','1hora':'1h','6h':'6h','6horas':'6h','12h':'12h','12horas':'12h','1d':'1d','1dia':'1d','1día':'1d','7d':'7d','7dias':'7d','7días':'7d','never':'never','nunca':'never','infinito':'never'}
+    duration_code=duration_aliases.get(duracion.lower())
+    if duration_code is None:
+        return await ctx.reply('Duración inválida. Usa `1h`, `6h`, `12h`, `1d`, `7d` o `never`.')
+    if usos not in INVITE_USES:
+        return await ctx.reply('Usos inválidos. Usa `1`, `5`, `10`, `25`, `50`, `100` o `0` para ilimitados.')
+    try:
+        invite=await create_user_invite(ctx.channel,ctx.author,duration_code,usos)
+    except PermissionError as exc:
+        return await ctx.reply(str(exc))
+    except discord.HTTPException:
+        return await ctx.reply('Discord no pudo crear la invitación. Revisa los permisos del canal e intenta otra vez.')
+    embed=discord.Embed(title='🔗 Invitación creada',description=f'[Usar invitación]({invite.url})',color=BRAND)
+    embed.add_field(name='Duración',value=INVITE_DURATION_LABELS[duration_code],inline=True)
+    embed.add_field(name='Usos máximos',value=INVITE_USES[usos],inline=True)
+    embed.add_field(name='Canal',value=ctx.channel.mention,inline=True)
+    await ctx.reply(embed=footer(embed,(await get_config(ctx.guild.id))[0]),mention_author=False)
 
 @bot.tree.command(name='ip',description='Muestra las direcciones configuradas de Minecraft')
 async def ip(i:discord.Interaction):
