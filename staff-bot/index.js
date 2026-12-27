@@ -515,7 +515,7 @@ client.on('guildMemberAdd', async member => {
         .filter(role => ROLES_QUE_CUENTAN_COMO_STAFF.has(role.name))
         .sort((a, b) => b.position - a.position);
       const highestStaffRole = staffRoles.first();
-      const elevated = mainMember.permissions.has([
+      const staffPermissions = [
         PermissionFlagsBits.Administrator,
         PermissionFlagsBits.ManageGuild,
         PermissionFlagsBits.ManageRoles,
@@ -524,7 +524,8 @@ client.on('guildMemberAdd', async member => {
         PermissionFlagsBits.KickMembers,
         PermissionFlagsBits.BanMembers,
         PermissionFlagsBits.ModerateMembers
-      ]);
+      ];
+      const elevated = staffPermissions.some(permission => mainMember.permissions.has(permission));
 
       if (highestStaffRole || elevated) {
         title = '👋 Entró un miembro de staff';
