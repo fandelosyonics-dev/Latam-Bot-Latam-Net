@@ -8,6 +8,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 from mcstatus import JavaServer, BedrockServer
 from extra_commands import EXTRA_COMMANDS
+from server_commands import SERVER_COMMAND_GROUPS
 
 load_dotenv()
 TOKEN = os.getenv('DISCORD_TOKEN', '').strip()
@@ -27,6 +28,8 @@ class LatamBot(commands.Bot):
         self.add_view(SuggestionView())
         for extra_command in EXTRA_COMMANDS:
             self.tree.add_command(extra_command)
+        for command_group in SERVER_COMMAND_GROUPS:
+            self.tree.add_command(command_group)
         try:
             synced = await self.tree.sync()
             print(f'{len(synced)} comandos sincronizados.')
@@ -321,7 +324,7 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/clear` o `/limpiar` (hasta 5,000) · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/minecraft` (20 subcomandos) · `/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Discord Latam Net**\n`/comunidad` (20 subcomandos)\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/clear` o `/limpiar` (hasta 5,000) · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 SHOP_URL = 'https://latam-shop.vercel.app'
