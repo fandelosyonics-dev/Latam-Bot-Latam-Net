@@ -321,7 +321,7 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/limpiar` · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/clear` o `/limpiar` (hasta 5,000) · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 SHOP_URL = 'https://latam-shop.vercel.app'
@@ -577,14 +577,30 @@ async def advertencias(i:discord.Interaction,miembro:discord.Member):
     desc='\n'.join(f'• <t:{int(ts)}:d> — <@{mod}>: {reason}' for mod,reason,ts in rows)
     await i.response.send_message(embed=discord.Embed(title=f'Advertencias de {miembro}',description=desc[:4000],color=GOLD),ephemeral=True)
 
-@bot.tree.command(name='limpiar',description='Elimina mensajes recientes de este canal (staff)')
+async def clear_messages(interaction:discord.Interaction,cantidad:int):
+    if not isinstance(interaction.channel,(discord.TextChannel,discord.Thread)):
+        return await interaction.response.send_message('Este comando solo funciona en canales de texto.',ephemeral=True)
+    await interaction.response.defer(ephemeral=True,thinking=True)
+    try:
+        deleted=await interaction.channel.purge(limit=cantidad,bulk=True,reason=f'Limpieza solicitada por {interaction.user} ({interaction.user.id})')
+    except discord.Forbidden:
+        return await interaction.followup.send('No tengo permiso para gestionar mensajes o leer el historial de este canal.',ephemeral=True)
+    except discord.HTTPException:
+        return await interaction.followup.send('Discord no pudo completar la limpieza. Prueba con una cantidad menor.',ephemeral=True)
+    await interaction.followup.send(f'🧹 Eliminé **{len(deleted)}** mensajes (límite solicitado: {cantidad}). Discord puede tardar más con cantidades grandes.',ephemeral=True)
+    await send_log(interaction.guild,'🧹 Mensajes eliminados',f'{interaction.user.mention} eliminó {len(deleted)} mensajes en {interaction.channel.mention}. Límite solicitado: {cantidad}.',GOLD)
+
+@bot.tree.command(name='clear',description='Elimina hasta 5,000 mensajes de este canal (staff)')
 @app_commands.default_permissions(manage_messages=True)
-@app_commands.describe(cantidad='Cantidad de mensajes, entre 1 y 100')
-async def limpiar(i:discord.Interaction,cantidad:app_commands.Range[int,1,100]):
-    await i.response.defer(ephemeral=True,thinking=True)
-    deleted=await i.channel.purge(limit=cantidad)
-    await i.followup.send(f'🧹 Eliminé {len(deleted)} mensajes.',ephemeral=True)
-    await send_log(i.guild,'🧹 Mensajes eliminados',f'{i.user.mention} eliminó {len(deleted)} mensajes en {i.channel.mention}.',GOLD)
+@app_commands.describe(cantidad='Cantidad entre 1 y 5000')
+async def clear_cmd(i:discord.Interaction,cantidad:app_commands.Range[int,1,5000]):
+    await clear_messages(i,cantidad)
+
+@bot.tree.command(name='limpiar',description='Elimina hasta 5,000 mensajes de este canal (staff)')
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.describe(cantidad='Cantidad entre 1 y 5000')
+async def limpiar(i:discord.Interaction,cantidad:app_commands.Range[int,1,5000]):
+    await clear_messages(i,cantidad)
 
 @bot.tree.command(name='timeout',description='Silencia temporalmente a un miembro (staff)')
 @app_commands.default_permissions(moderate_members=True)
