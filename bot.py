@@ -13,6 +13,10 @@ from server_commands import SERVER_COMMAND_GROUPS
 load_dotenv()
 TOKEN = os.getenv('DISCORD_TOKEN', '').strip()
 DB_PATH = os.getenv('DB_PATH', 'latam_bot.db')
+# Cross-server staff entry alerts (IDs provided by the server owner).
+STAFF_TEAM_GUILD_ID = int(os.getenv('STAFF_TEAM_GUILD_ID', '1584298986142179350'))
+MAIN_GUILD_ID = int(os.getenv('MAIN_GUILD_ID', '1556031497495122050'))
+STAFF_ALERT_USER_ID = int(os.getenv('STAFF_ALERT_USER_ID', '1326657614464946280'))
 BRAND = 0x30265A
 GREEN, RED, GOLD = 0x57F287, 0xED4245, 0xFEE75C
 intents = discord.Intents.default()
@@ -201,6 +205,10 @@ async def refresh_invite_cache(guild):
 
 @bot.event
 async def on_ready():
+    await bot.change_presence(
+        status=discord.Status.dnd,
+        activity=discord.Game(name='latamnet.nyxelis.tech puerto:25720'),
+    )
     for guild in bot.guilds:
         await refresh_invite_cache(guild)
     print(f'Latam Bot conectado como {bot.user}; invitaciones sincronizadas donde hay permiso.')
@@ -219,6 +227,55 @@ async def on_invite_delete(invite):
 
 @bot.event
 async def on_member_join(member):
+    # When someone joins the staff-team server, DM the configured recipient
+    # with their highest role in the main server (if they are also a member).
+    if member.guild.id == STAFF_TEAM_GUILD_ID:
+        main_guild = bot.get_guild(MAIN_GUILD_ID)
+        rank_label = 'No se encontró en el servidor principal.'
+        staff_status = 'No se pudo verificar si es staff.'
+        alert_title = '⚠️ Ingreso al equipo de staff: verificación pendiente'
+        if main_guild is not None:
+            try:
+                main_member = main_guild.get_member(member.id)
+                if main_member is None:
+                    main_member = await main_guild.fetch_member(member.id)
+                roles = [role for role in main_member.roles if not role.is_default()]
+                rank_label = roles[-1].name if roles else 'Sin rango asignado (solo @everyone).'
+                perms = main_member.guild_permissions
+                staff_terms = ('staff', 'admin', 'administrador', 'moderador', 'moderation', 'mod', 'helper', 'ayudante', 'soporte', 'support', 'owner', 'dueño')
+                role_name_match = any(any(term in role.name.casefold() for term in staff_terms) for role in roles)
+                permission_match = any((
+                    perms.administrator, perms.manage_guild, perms.manage_roles,
+                    perms.manage_channels, perms.manage_messages, perms.kick_members,
+                    perms.ban_members, perms.moderate_members
+                ))
+                is_staff = role_name_match or permission_match
+                staff_status = '✅ Detectado como staff por sus permisos.' if is_staff else '🚨 No tiene permisos de staff detectables: posible intruso.'
+                alert_title = '👋 Entró un miembro de staff' if is_staff else '🚨 Entró un intruso al equipo de staff'
+            except discord.NotFound:
+                rank_label = 'No es miembro del servidor principal.'
+                staff_status = '🚨 No pertenece al servidor principal: intruso.'
+                alert_title = '🚨 Entró un intruso al equipo de staff'
+            except (discord.Forbidden, discord.HTTPException):
+                rank_label = 'No se pudo consultar su rango (revisa Server Members Intent y acceso del bot a ambos servidores).'
+                staff_status = 'Verificación pendiente; no se puede confirmar si es staff.'
+                alert_title = '⚠️ Ingreso al equipo de staff: verificación pendiente'
+        else:
+            rank_label = 'El bot no está conectado al servidor principal.'
+            alert_title = '⚠️ Ingreso al equipo de staff: verificación pendiente'
+        try:
+            alert_user = bot.get_user(STAFF_ALERT_USER_ID) or await bot.fetch_user(STAFF_ALERT_USER_ID)
+            embed = discord.Embed(
+                title=alert_title,
+                description=f'**Usuario:** {member} (`{member.id}`)\n**Servidor:** {member.guild.name}\n**Rango más alto en Latam Net El Principal:** {rank_label}\n**Estado:** {staff_status}',
+                color=BRAND,
+                timestamp=discord.utils.utcnow()
+            )
+            embed.set_thumbnail(url=member.display_avatar.url)
+            await alert_user.send(embed=embed)
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            print(f'No se pudo enviar DM de ingreso de staff a {STAFF_ALERT_USER_ID}: {exc!r}')
+
     cfg=await get_config(member.guild.id)
     auto_role=member.guild.get_role(cfg[10]) if cfg[10] else None
     if auto_role:
