@@ -1,6 +1,12 @@
 # Latam Bot — Latam Net
 
-Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de Minecraft Java/Bedrock, bienvenida, despedidas, seguimiento de invitaciones y boosts, autorol, verificación por rol, tickets con transcripción, moderación, encuestas, sugerencias y anuncios.
+**Versión 1.2.0 — Comunidad y estabilidad.** Bot independiente para la comunidad de Discord de Latam Net. Incluye estado de Minecraft Java/Bedrock, bienvenida, despedidas, seguimiento de invitaciones y boosts, autorol, verificación por rol, tickets con transcripción, moderación, encuestas, sugerencias y anuncios.
+
+## Novedades de la versión 1.2.0
+- `/version` muestra la versión y las mejoras actuales; `/botinfo` lee la misma versión desde `version.py`.
+- Consultas de estado Java/Bedrock con límite de espera y caché breve para evitar pings repetidos; `/estado` y `/jugadores` tienen enfriamiento individual.
+- Los errores comunes de permisos y comandos responden en privado; los fallos inesperados dejan un aviso resumido en el canal de registros.
+- CI valida sintaxis, carga del registro slash y serialización de comandos, incluidos los grupos de 20 comandos de Minecraft y 20 de Comunidad.
 
 ## Funciones
 - Minecraft y tienda: `/ip`, `/estado`, `/jugadores` para Java y Bedrock; `/shop` y `!shop` publican un embed con enlace a [Latam Shop](https://latam-shop.vercel.app). `/invite` deja seleccionar duración (1h, 6h, 12h, 1d, 7d o sin vencimiento) y usos (1, 5, 10, 25, 50, 100 o ilimitados); `!invite 1d 5` crea una invitación de un día y cinco usos. En `!invite`, usa `0` para ilimitados y `never` para que no venza. `/invite` permite seleccionar duración y usos; `!invite 1d 5` crea un enlace de 1 día con 5 usos. Duraciones: `1h`, `6h`, `12h`, `1d`, `7d`, `never`; usos: `1`, `5`, `10`, `25`, `50`, `100` o `0` para ilimitados. Estado, versión, latencia y lista de jugadores cuando el servidor la publica.
@@ -25,6 +31,8 @@ python bot.py
 ```
 
 5. Configura los avisos con `/configurar_bienvenida`, `/configurar_despedidas`, `/configurar_invitaciones` y `/configurar_boosts`, eligiendo un canal diferente para cada uno. `/configurar_despedidas` menciona al miembro que salió. Los registros de entrada muestran quién invitó, el código usado, los usos del enlace y cuántas entradas identificó el bot para ese invitador. `/invitaciones` consulta el conteo registrado. Para tickets, usa `/configurar_tickets` y luego `/panel_tickets`.
+
+Al entrar alguien al servidor del equipo de staff (ID `1584298986142179350`), el bot envía un DM al usuario `1326657614464946280` con su rango más alto en Latam Net El Principal (ID `1556031497495122050`) y una detección de staff basada en permisos administrativos/moderación. El bot debe estar en ambos servidores, con Server Members Intent activado; el usuario destino debe permitir DMs del bot. El rol mostrado es el más alto en la jerarquía de Discord.
 
 El conteo por invitador se acumula desde que Latam Bot empieza a observar entradas; no puede reconstruir con certeza miembros invitados antes de su instalación. Si Discord no deja leer invitaciones (permisos, invitación personalizada o OAuth), el mensaje avisa que no pudo identificar el enlace, sin inventarlo. Los boosts usan el evento premium de Discord.
 

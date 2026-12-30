@@ -54,7 +54,7 @@ async def channelinfo(i:discord.Interaction):
 @app_commands.command(name='botinfo',description='Muestra información de Latam Bot')
 async def botinfo(i:discord.Interaction):
     e=discord.Embed(title='🤖 Latam Bot',description='Asistente comunitario de Latam Net para Discord y Minecraft.',color=BRAND)
-    e.add_field(name='Versión',value='2.0',inline=True)
+    e.add_field(name='Versión',value=__import__('version').BOT_VERSION,inline=True)
     e.add_field(name='Servidores',value=str(len(i.client.guilds)),inline=True)
     e.add_field(name='Comandos slash',value=str(len(i.client.tree.get_commands())),inline=True)
     e.add_field(name='Latencia',value=f'{round(i.client.latency*1000)} ms',inline=True)

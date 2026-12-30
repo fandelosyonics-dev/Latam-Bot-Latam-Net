@@ -1,0 +1,32 @@
+name: Validate Latam Bot
+on:
+  push:
+  pull_request:
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile bot.py extra_commands.py server_commands.py version.py
+      - run: pip install -r requirements.txt
+      - name: Validate registered slash commands
+        run: |
+          python - <<'PY'
+          import os, asyncio
+          from discord.ext import commands
+          commands.Bot.run = lambda self, *args, **kwargs: None
+          os.environ['DISCORD_TOKEN'] = 'validation-placeholder'
+          import bot
+          async def check():
+              await bot.bot.setup_hook()
+              groups = {cmd.name: cmd for cmd in bot.bot.tree.get_commands() if hasattr(cmd, 'commands')}
+              assert len(groups['minecraft'].commands) == 20
+              assert len(groups['comunidad'].commands) == 20
+              for command in bot.bot.tree.get_commands():
+                  command.to_dict(bot.bot.tree)
+              assert bot.BOT_VERSION == '1.2.0'
+          asyncio.run(check())
+          PY

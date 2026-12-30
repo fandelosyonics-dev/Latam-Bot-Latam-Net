@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from mcstatus import JavaServer, BedrockServer
 from extra_commands import EXTRA_COMMANDS
 from server_commands import SERVER_COMMAND_GROUPS
+from version import BOT_VERSION
 
 load_dotenv()
 TOKEN = os.getenv('DISCORD_TOKEN', '').strip()
@@ -42,6 +43,32 @@ class LatamBot(commands.Bot):
 
 bot = LatamBot(command_prefix='!', intents=intents)
 bot.invite_cache = {}
+# Cache successful Minecraft status lookups to avoid unnecessary repeated pings.
+MC_STATUS_CACHE_SECONDS = 20
+MC_STATUS_TIMEOUT_SECONDS = 8
+_mc_status_cache = {}
+_mc_status_locks = {}
+
+async def cached_mc_status(address, edition):
+    key=(address.strip().lower(),edition)
+    now=time.monotonic()
+    cached=_mc_status_cache.get(key)
+    if cached and now-cached[0] < MC_STATUS_CACHE_SECONDS:
+        return cached[1], True
+    lock=_mc_status_locks.setdefault(key,asyncio.Lock())
+    async with lock:
+        now=time.monotonic()
+        cached=_mc_status_cache.get(key)
+        if cached and now-cached[0] < MC_STATUS_CACHE_SECONDS:
+            return cached[1], True
+        status=await asyncio.wait_for(get_mc_status(address,edition),timeout=MC_STATUS_TIMEOUT_SECONDS)
+        _mc_status_cache[key]=(time.monotonic(),status)
+        if len(_mc_status_cache)>64:
+            oldest=min(_mc_status_cache,key=lambda k:_mc_status_cache[k][0])
+            _mc_status_cache.pop(oldest,None)
+            _mc_status_locks.pop(oldest,None)
+        return status,False
+
 
 async def db_init():
     async with aiosqlite.connect(DB_PATH) as db:
@@ -381,7 +408,7 @@ async def on_message_edit(before,after):
 @bot.tree.command(name='ayuda',description='Muestra las funciones de Latam Bot')
 async def ayuda(i:discord.Interaction):
     cfg=await get_config(i.guild.id)
-    e=discord.Embed(title=f'Latam Bot • {cfg[0]}',description='**Minecraft y tienda**\n`/minecraft` (20 subcomandos) · `/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Discord Latam Net**\n`/comunidad` (20 subcomandos)\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/clear` o `/limpiar` (hasta 5,000) · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
+    e=discord.Embed(title=f'Latam Bot v{BOT_VERSION} • {cfg[0]}',description='**Minecraft y tienda**\n`/minecraft` (20 subcomandos) · `/ip` · `/estado` · `/jugadores` · `/shop` / `!shop`\n**Discord Latam Net**\n`/comunidad` (20 subcomandos)\n**Invitaciones**\n`/invite` (elige duración y usos) · `!invite 1d 5`\n**Nuevos comandos (20)**\n`/avatar` · `/userinfo` · `/roleinfo` · `/channelinfo` · `/botinfo` · `/ping` · `/dado` · `/moneda` · `/elegir` · `/8ball` · `/calcular` · `/mayusculas` · `/minusculas` · `/invertir` · `/contar` · `/abrazo` · `/ship` · `/top_invites` · `/boosters` · `/emojis`\n\n**Comunidad**\n`/reglas` · `/ticket` · `/verificar` · `/sugerencia` · `/encuesta` · `/perfil` · `/serverinfo`\n\n**Staff y moderación**\n`/warn` · `/advertencias` · `/clear` o `/limpiar` (hasta 5,000) · `/timeout` · `/expulsar` · `/banear` · `/bloquear` · `/desbloquear` · `/slowmode` · `/anunciar` · `/tickets_abiertos`\n\n**Configuración (admin)**\n`/configuracion` · `/configurar_ip` · `/configurar_bienvenida` · `/configurar_registros` · `/configurar_tickets` · `/configurar_verificacion` · `/configurar_reglas` · `/configurar_sugerencias` · `/configurar_autorol` · `/configurar_despedidas` · `/configurar_invitaciones` · `/configurar_boosts` · `/configurar_nombre` · `/panel_tickets`',color=BRAND)
     await i.response.send_message(embed=footer(e,cfg[0]),ephemeral=True)
 
 SHOP_URL = 'https://latam-shop.vercel.app'
@@ -487,8 +514,9 @@ async def command_status(i,edition):
     await i.response.defer(thinking=True)
     if not address: return await i.followup.send(f'La dirección de **{edition}** todavía no está configurada; el staff puede usar `/configurar_ip`.')
     try:
-        status=await get_mc_status(address,edition)
+        status,from_cache=await cached_mc_status(address,edition)
         e=discord.Embed(title=f'{cfg[0]} • Minecraft {edition}',description='🟢 **En línea**',color=GREEN)
+        if from_cache: e.set_footer(text=f'{cfg[0]} • Resultado reciente en caché')
         e.add_field(name='Jugadores',value=f'{status.players.online}/{status.players.max}',inline=True)
         e.add_field(name='Versión',value=str(status.version.name)[:100],inline=True)
         e.add_field(name='Latencia',value=f'{round(status.latency)} ms',inline=True)
@@ -500,10 +528,12 @@ async def command_status(i,edition):
         await i.followup.send(embed=footer(e,cfg[0]))
 
 @bot.tree.command(name='estado',description='Revisa si Minecraft Java o Bedrock está en línea')
+@app_commands.checks.cooldown(1,10,key=lambda i:i.user.id)
 @app_commands.choices(edicion=[app_commands.Choice(name='Java',value='Java'),app_commands.Choice(name='Bedrock',value='Bedrock')])
 async def estado(i:discord.Interaction,edicion:app_commands.Choice[str]): await command_status(i,edicion.value)
 
 @bot.tree.command(name='jugadores',description='Muestra cuántos jugadores están conectados')
+@app_commands.checks.cooldown(1,10,key=lambda i:i.user.id)
 @app_commands.choices(edicion=[app_commands.Choice(name='Java',value='Java'),app_commands.Choice(name='Bedrock',value='Bedrock')])
 async def jugadores(i:discord.Interaction,edicion:app_commands.Choice[str]): await command_status(i,edicion.value)
 
@@ -794,6 +824,32 @@ async def tickets_abiertos(i:discord.Interaction):
 
 @bot.tree.command(name='latencia',description='Comprueba si Latam Bot responde')
 async def latencia(i:discord.Interaction): await i.response.send_message(f'🏓 Latam Bot responde. Latencia: {round(bot.latency*1000)} ms.',ephemeral=True)
+
+@bot.tree.command(name='version',description='Muestra la versión y mejoras de Latam Bot')
+async def version_cmd(i:discord.Interaction):
+    e=discord.Embed(title=f'Latam Bot v{BOT_VERSION}',description='**Comunidad y estabilidad**\n• Estado de Minecraft con timeout y caché breve para reducir pings repetidos.\n• Comandos `/minecraft` y `/comunidad` agrupados y validados en cada publicación.\n• Versión y pruebas de grupos disponibles para el equipo.',color=BRAND)
+    e.add_field(name='Servidor Minecraft',value='`latamnet.nyxelis.tech` · puerto `25720`',inline=False)
+    await i.response.send_message(embed=e,ephemeral=True)
+
+@bot.tree.error
+async def app_command_error(interaction:discord.Interaction,error:app_commands.AppCommandError):
+    if isinstance(error,app_commands.CommandOnCooldown):
+        message=f'Espera {error.retry_after:.1f} segundos antes de volver a intentarlo.'
+    elif isinstance(error,app_commands.MissingPermissions):
+        message='No tienes los permisos necesarios para usar ese comando.'
+    elif isinstance(error,app_commands.BotMissingPermissions):
+        message='Al bot le faltan permisos para completar esa acción; avisa al staff.'
+    elif isinstance(error,app_commands.CheckFailure):
+        message='No puedes usar este comando en este servidor o canal.'
+    else:
+        message='El comando no se pudo completar. Inténtalo de nuevo o avisa al staff.'
+        if interaction.guild:
+            await send_log(interaction.guild,'⚠️ Error de comando',f'Comando: `/{interaction.command.name if interaction.command else "desconocido"}`\nTipo: `{type(error).__name__}`',RED)
+    try:
+        if interaction.response.is_done(): await interaction.followup.send(message,ephemeral=True)
+        else: await interaction.response.send_message(message,ephemeral=True)
+    except discord.HTTPException:
+        pass
 
 if not TOKEN: raise SystemExit('Falta DISCORD_TOKEN; configura las variables de entorno antes de iniciar el bot.')
 bot.run(TOKEN)
